@@ -335,21 +335,30 @@ def find_places(db, names):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--date', required=True, help='YYYY-MM-DD')
-    ap.add_argument('--start', default='09:00')
-    ap.add_argument('--end', default='19:00')
-    ap.add_argument('--adults', type=int, default=2)
-    ap.add_argument('--children', default='', help='ages, comma-separated, e.g. 3,9')
-    ap.add_argument('--elders', type=int, default=0)
+    # argparse turns a ValueError from these into a one-line usage error instead of a traceback
+    def day(s): return datetime.date.fromisoformat(s).isoformat()
+    def clock(s): return datetime.datetime.strptime(s, '%H:%M').strftime('%H:%M')
+    def count(s):
+        if int(s) < 0: raise ValueError(s)
+        return int(s)
+    def ages(s): return tuple(count(x) for x in s.split(',') if x)
+    ap.add_argument('--date', required=True, type=day, help='YYYY-MM-DD')
+    ap.add_argument('--start', default='09:00', type=clock, help='HH:MM')
+    ap.add_argument('--end', default='19:00', type=clock, help='HH:MM')
+    ap.add_argument('--adults', type=count, default=2)
+    ap.add_argument('--children', default=(), type=ages, help='ages, comma-separated, e.g. 3,9')
+    ap.add_argument('--elders', type=count, default=0)
     ap.add_argument('--wheelchair', action='store_true')
     ap.add_argument('--diet', choices=sorted(DIET_TAG))
     ap.add_argument('--interests', default='', help='history,museum,religious,nature,kids,shopping')
     ap.add_argument('--avoid', help='place names or ids, comma-separated')
     ap.add_argument('--must-see', help='place names or ids, comma-separated')
     a = ap.parse_args()
+    if a.adults + a.elders + len(a.children) < 1:
+        ap.error('the party needs at least one traveller')
     db = open_db()
     trip = Trip(date=a.date, start=a.start, end=a.end, adults=a.adults,
-                child_ages=tuple(int(x) for x in a.children.split(',') if x), elders=a.elders,
+                child_ages=a.children, elders=a.elders,
                 wheelchair=a.wheelchair, diet=a.diet, interests=tuple(x for x in a.interests.split(',') if x),
                 avoid=find_places(db, a.avoid), must_see=find_places(db, a.must_see))
     if not trip.start_min < trip.end_min <= 1440:
