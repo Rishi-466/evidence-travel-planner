@@ -2,7 +2,86 @@
 
 A trip planner for Hyderabad first, then India, where every recommendation and every rupee in the budget is tied to a dated, linked piece of evidence.
 
-> **Status: planning.** This repository holds the research and build plan. No code has been written yet. Every number below is a target or an estimate from the plan, not a measured result. The full plan, with sources, is in [docs/PLAN.md](docs/PLAN.md).
+> **Status: the desk-work part of weeks 1 and 2 is built; nothing has been checked in the field.** There is a seeded Hyderabad database from open data, hard filters, the formula ranker, the day solver, an independent validator and a command-line planner. There are no field visits, no budget, no interface and no language model yet. Measured numbers are in [What works today](#what-works-today); everything else in this README is a target or an estimate from the plan. The full plan, with sources, is in [docs/PLAN.md](docs/PLAN.md).
+
+## What works today
+
+Measured on 26 December 2026 by running the commands below on one laptop.
+
+```
+uv venv --python 3.11 .venv && uv pip install --python .venv/bin/python -r requirements.txt
+.venv/bin/python planner.py --date 2027-01-09 --adults 2 --children 4 --elders 1 --diet vegetarian --interests history,museum
+.venv/bin/python cases.py            # the ten test trips, each checked by the validator
+.venv/bin/python -m unittest         # tests for the parsers, filters, ranker, solver and validator
+.venv/bin/python ingest.py           # optional: rebuild the database from the open sources
+```
+
+The planner builds `data/planner.db` from the committed `data/seed.sql` on first use, so no network is needed to try it. It prints the day plan, the facts used for each stop with source and retrieval date, and the "why not" list.
+
+### Coverage of the seed database
+
+150 places: 100 attractions and 50 eateries. A fact counts only if it has a usable value with a source URL and a retrieval date.
+
+| | Attractions (100) | Eateries (50) |
+|---|---|---|
+| Coordinates | 100 | 50 |
+| Usable opening hours | 21 | 50 |
+| Hours given only as text the parser will not guess at | 2 | 0 |
+| Entry fee (Indian adult) | 15 | not applicable |
+| Wheelchair tag | 3 | 16 |
+| Verification level: field-verified | 0 | 0 |
+| Verification level: official-source | 2 | 0 |
+| Verification level: desk-researched | 0 | 0 |
+| Verification level: seed-only | 98 | 50 |
+
+The week 1 bar ("every place has hours, fees, coordinates and a verification level") is **not met**: every place has coordinates and a verification level, but 79 of 100 attractions have no usable hours and 85 have no fee. Open data does not hold them. Those places are never scheduled; they appear in the "why not" list as "not enough data".
+
+- Attraction hours come from Wikivoyage (13 places), OpenStreetMap (7) and official pages (2); one place has hours from two sources. Fees come from Wikivoyage (15 places, several last edited in 2022 or 2023) and one official page, which replaces the Wikivoyage figure for the same museum.
+- The two official pages read were the Salar Jung Museum and Statue of Equality "plan your visit" pages. The museum page gives 10:00 to 18:00, closed Fridays, ticket counter closing at 17:15, and ₹100 for an Indian adult; the ₹50 quoted in the plan is out of date. The Telangana Tourism and Birla Science Museum sites did not respond, so Charminar and Golconda have no official facts.
+- Eateries were picked from 1,608 OpenStreetMap entries by how much evidence each carries (hours, then diet, wheelchair and cuisine tags), not by quality. 30 carry a vegetarian tag, 3 vegan, 3 halal, 1 Jain.
+- The store holds 596 sourced facts. It holds no observations and no costs yet.
+
+### Test trips
+
+`cases.py` runs ten trips taken from the hard cases: a Friday-only visit, a toddler with an elder, a 9 pm arrival, a wheelchair user, a Jain family of six, a long day for two friends, a Friday evening in Ramzan, a late start with a must-see museum, a morning that ends before lunch, and a must-avoid with a must-see.
+
+**10 of 10 produce zero constraint violations**, as judged by `validate.py`, which re-reads the facts and re-derives every rule without using the filter or solver code. The ten run in about 20 seconds in total. The 20 unit tests pass.
+
+Read that result with its limits:
+
+- The wheelchair trip schedules no attractions at all, only lunch. Just 3 attractions carry a wheelchair tag: one says "no", one says "limited", and the one that says "yes" has no usable hours.
+- The Jain family gets "lunch: your own choice". The single Jain-tagged eatery was a candidate, but it is a 17 to 26 minute free-flow drive from the scheduled stops and the solver scored the detour as not worth it.
+- Monsoon, Ramzan and the ₹1,500 budget are in the case names but are not modelled, so those parts are untested.
+
+### What is estimated or assumed
+
+- **Travel times are estimates.** Free-flow driving times for all 22,350 ordered pairs come from the public OSRM demo server, which routes on OpenStreetMap. The plan asks for congestion multipliers measured in the field; the ones used (morning 1.5, midday 1.3, evening 1.8, night 1.0) and the 10 minutes added to every leg are assumptions.
+- **Every visit is assumed to last 60 minutes**, lunch 60 minutes starting between 12:00 and 14:00, and the rest block 45 minutes. There is no visit-length evidence yet.
+- **Public holidays are ignored.** Hours such as "closed on public holidays" are stored but not applied.
+
+### The ranker
+
+The formula is `0.40 × interest match + 0.25 × notability + 0.15 × verification level + 0.10 × source count + 0.10 × freshness`. Notability is the number of Wikidata sitelinks; it is not in the plan's feature list and stands in until observations exist. Not implemented, because there is no data for them: aspect scores by traveller type, season and time band; cost against the budget tier; distance from a base; weather exposure; festival effect.
+
+### Changes from the planned stack
+
+| Plan | Used here | Why |
+|---|---|---|
+| Postgres + PostGIS | SQLite, same tables; coordinates stored as a sourced fact | Postgres is not installed and Docker was not running; no system software was installed |
+| Own routing engine on OpenStreetMap data | Public OSRM demo server, three cached requests | Running an engine needs Docker or a build |
+| FastAPI service | A command-line script | An interface is outside this slice |
+
+### Known gaps
+
+- No field visits, trip reports, observations, budget, citation checker, language model or interface.
+- The solver has no base location, so travel from a hotel or station is not counted. Fixed show times, maximum walking and the soft constraints for heat and effort are not modelled.
+- The solver uses one travel time per pair, the slowest time band the day touches. This is safe but can waste a few minutes.
+- Categories are assigned by keyword from OpenStreetMap tags, Wikidata types and the place name; 21 attractions fall under "other".
+- Safety is not modelled: the 9 pm case sends a solo traveller to a garden listed as open 24 hours.
+
+### Data licences
+
+`data/seed.sql` contains data derived from OpenStreetMap and is offered under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/): © OpenStreetMap contributors. It also holds facts from Wikivoyage (CC BY-SA 4.0, each linked to the page revision it came from), Wikidata (CC0) and two official pages (facts only, cited by URL). Travel times are from the Project OSRM demo server. The `source` table in the database is the source register. Nothing from Google Maps, YouTube, Tripadvisor or Reddit is stored.
 
 ## The idea
 
@@ -142,7 +221,7 @@ There is no reliable free feed of live flight or hotel prices, so the budget is 
 
 ## Targets
 
-None of these have been measured yet.
+Only the first row has a measurement so far, on ten cases and not yet on the golden set: see [What works today](#what-works-today). The rest have not been measured.
 
 | Check | Target |
 |---|---|
@@ -187,8 +266,13 @@ If time runs short, the first cuts are offline maps and free-text input. Citatio
 ## Repository layout
 
 ```
-docs/PLAN.md   Full research and build plan, with sources. Items marked (U) are unverified
-README.md      This file
+docs/PLAN.md      Full research and build plan, with sources. Items marked (U) are unverified
+schema.sql        Tables: source register, place, fact, time band, travel time
+ingest.py         Builds the database from OpenStreetMap, Wikidata, Wikivoyage and official pages
+data/seed.sql     The seeded database as SQL, written by ingest.py
+rules.py          Trip description, day rules and the opening-hours parsers
+planner.py        Hard filters, formula ranker, OR-Tools day solver and the command line
+validate.py       Independent check of a plan against the hard constraints
+cases.py          The ten test trips
+test_planner.py   Unit tests
 ```
-
-Code will be added here as the build starts.
